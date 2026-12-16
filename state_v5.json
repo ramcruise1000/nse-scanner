@@ -5,13 +5,13 @@
   "votes": {
    "vwap": "-1",
    "open": "-1",
-   "struct": "1",
-   "momo": "-1",
+   "struct": "0",
+   "momo": "0",
    "retrace": "0",
    "reclaim": "-1"
   },
-  "note": "463 bars | range 25552-26142"
+  "note": "526 bars | range 25552-26142"
  },
  "pending": {},
- "last_sweep": "2026-12-16T10:13:21.891930+05:30"
+ "last_sweep": "2026-12-16T20:38:05.523872+05:30"
 }
