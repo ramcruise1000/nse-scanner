@@ -1,17 +1,17 @@
 {
  "regime": {
   "label": "DOWN",
-  "score": -2,
+  "score": -3,
   "votes": {
    "vwap": "-1",
    "open": "-1",
-   "struct": "1",
-   "momo": "0",
+   "struct": "-1",
+   "momo": "-1",
    "retrace": "0",
-   "reclaim": "-1"
+   "reclaim": "1"
   },
   "note": "526 bars | range 25456-26049"
  },
  "pending": {},
- "last_sweep": "2026-12-17T21:56:40.072881+05:30"
+ "last_sweep": "2026-12-18T15:52:00.041093+05:30"
 }
