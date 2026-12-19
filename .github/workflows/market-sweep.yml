@@ -1,65 +1,58 @@
-<!doctype html>
-<html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<script>(function(){try{var m={"en-US":["https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/translation-fKfdNlk-.js","https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/mcp_servers-x2NOblEu.js","https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/mcp_tools-CTORnIS-.js"],"zh-CN":["https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/translation-1Z55m0kx.js","https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/mcp_servers-_9sXXz4r.js","https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/mcp_tools-xIRtNAcK.js"]};var u=m[(function(stored,navLang){var lang=stored==null?String(navLang).indexOf("zh")>-1?"zh-CN":"en-US":stored;return String(lang).toLowerCase().indexOf("zh")===0?"zh-CN":"en-US"})(localStorage.getItem("locale"),navigator.language)];for(var i=0;i<u.length;i++){var l=document.createElement("link");l.rel="modulepreload";l.crossOrigin="";l.setAttribute("fetchpriority","high");l.href=u[i];document.head.appendChild(l)}}catch(e){}})();</script>
-		<meta
-			name="viewport"
-			content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
-		/>
-		<meta name="referrer" content="no-referrer" />
-		<meta name="theme-color" content="#F4F6F8" />
-		<title>Z.ai - Advanced AI Chatbot &amp; Agent powered by GLM-5.3-Flash</title>
-		<script>if(location.pathname==="/scheduled"||location.pathname.startsWith("/scheduled/")){var scheduledHeroPreload=document.createElement("link");scheduledHeroPreload.rel="preload";scheduledHeroPreload.as="image";scheduledHeroPreload.type="image/webp";scheduledHeroPreload.href="/static/scheduled/hero-texture.webp";scheduledHeroPreload.fetchPriority="high";document.head.appendChild(scheduledHeroPreload)}</script>
-		<link
-			rel="icon"
-			type="image/png"
-			sizes="512x512"
-			href="https://z-cdn.chatglm.cn/z-ai/static/logo.svg"
-		/>
-		<link rel="shortcut icon" href="https://z-cdn.chatglm.cn/z-ai/static/logo.svg" />
-		<link
-			rel="apple-touch-icon"
-			sizes="512x512"
-			href="https://z-cdn.chatglm.cn/z-ai/static/logo.svg"
-		/>
-		<meta
-			name="apple-mobile-web-app-title"
-			content="Z.ai - Advanced AI Chatbot &amp; Agent powered by GLM-5.3-Flash"
-		/>
-		<meta
-			name="description"
-			content="Meet Z.ai, the AI assistant powered by GLM-5.3-Flash. Build websites, write code, handle long-horizon tasks, and get instant answers. Fast, smart, and reliable."
-		/>
-		<meta
-			name="keywords"
-			content="GLM-4.6, GLM 4.6, GLM-4.6-Air, GLM 4.6 Air, GLM 4.5, GLM4.5, GLM4.6, Deep Research, z ai, z.ai, GLM 4.5 AI, GLM 4.6 AI, GLM AI, Chat Z, zai, Chat AI, GLM, z.ia, Chat Z AI, AI chat, chatbot, z.ai chat, free ai chat, free AI, free ai chat no login, GLM-4.5, GLM-4.5 chat, GLM-4.1V, GLM-4.5V, AI assistant chat, AI PPT, AI presentation, AI presentation maker, AI slides maker, AI slides, slide deck, pitch deck, AI deck generator, free pitch deck generator, AI PPT, AI PPT maker, AI for Google Slides, AI for PowerPoint, AI writer, AI writing assistant, AI code generator, full stack code generation, AI full stack developer, claude code, Roo Code, Cline, Kilo Code, OpenCode, Codex, Cursor, GLM Coding Plan, GLM Coding, AI Coding, code writer ai, magic design, magic design tool, AI inspiration board, visual brainstorming AI, chat with AI, AI对话, AI聊天, 聊天机器人, 免费AI聊天, AI做PPT, AI写作, AI编程, 全栈开发, 灵感画板, AI tool, AI helper, AI for students, AI for marketers, AI for content creation, ChatGPT, chatgpt free, Free ChatGPT, gpt chat, Gemini, Grok, Claude, Poe AI, YouChat, Jasper AI, deepseek, qwen, 豆包, 文心一言, AI搜问答, 写作灵感AI, 代码解释工具, PPT思路生成, 如何用AI做PPT, create pitch deck from brief, AI business plan presentation, marketing report slides, AI academic paper assistant, AI legal contract drafting, write social media calendar, AI email responder,  VS Code AI assistant, AI for Notion, AI for Figma, AI math problem solver from image, AI geoguessr solver, image to code generator, table extractor from image, chart data extractor, document analysis AI, image caption generator, visual Q&amp;A, 看图猜成语, AI拍照解题, 数学题解答, 物理题解答, GeoGuess AI, 图片转表格, 图片读数据, 看图问答, analyze video, summarize video content, generate video transcript, find object in image, what is in this picture, 视频分析, 视频内容摘要, 生成视频字幕, 图片里有什么, 识别图中物体, GLM-4.7, GLM 4.7, GLM4.7, skills, coding plan, GLM-5, GLM-5.0, GLM5, GLM 5, Pony, Pony Alpha, GLM-5.2, GLM 5.2, GLM5.2, long-horizon, long-running, ox alpha, Ox Alpha, Ox alpha, oxalpha, GLM-5.3-Flash, glm-5.3-flash, glm5.3flash, 5.3flash, 5.3 flash"
-		/>
-		<link rel="manifest" href="https://z-cdn.chatglm.cn/z-ai/frontend/static/manifest.json" />
-		<link
-			rel="search"
-			type="application/opensearchdescription+xml"
-			title="Z.ai - Advanced AI Chatbot &amp; Agent powered by GLM-5.3-Flash"
-			href="https://z-cdn.chatglm.cn/z-ai/frontend/static/opensearch.xml"
-		/>
-		<script>(function(){var metaThemeColorTag=document.querySelector('meta[name="theme-color"]');var prefersTheme="light";if(!localStorage?.theme){localStorage.theme=prefersTheme}var theme;if(localStorage.theme==="system"){theme=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}else if(localStorage.theme==="light"){theme="light"}else{theme="dark";if(localStorage.theme!=="dark")localStorage.theme="dark"}document.documentElement.classList.add(theme);if(metaThemeColorTag)metaThemeColorTag.setAttribute("content",theme==="light"?"#F4F6F8":"#141618")})();</script>
-		<script>let metrics={};const observer=new PerformanceObserver(list=>{const entries=list.getEntries();entries.forEach(entry=>{switch(entry.entryType){case"navigation":{const navEntry=entry;metrics={...metrics,dns:navEntry.domainLookupEnd-navEntry.domainLookupStart,response:navEntry.responseEnd-navEntry.responseStart,dom_parse:navEntry.domInteractive-navEntry.responseEnd,dom_ready:navEntry.domContentLoadedEventEnd-navEntry.fetchStart,resource:navEntry.domComplete-navEntry.domContentLoadedEventEnd,first_interactive:navEntry.domInteractive-navEntry.fetchStart,first_byte:navEntry.responseStart-navEntry.domainLookupStart,loaded:navEntry.loadEventEnd-navEntry.fetchStart};sessionStorage.setItem("performance",JSON.stringify(metrics))}break;case"paint":if(entry.name==="first-paint"){metrics={...metrics,first_paint:entry.startTime};sessionStorage.setItem("performance",JSON.stringify(metrics))}if(entry.name==="first-contentful-paint"){metrics={...metrics,first_contentful_paint:entry.startTime};sessionStorage.setItem("performance",JSON.stringify(metrics))}break}})});observer.observe({entryTypes:["navigation","paint"]});</script>
-		<script>(function(){window.dataLayer=window.dataLayer||[];window.gtag=function(){window.dataLayer.push(arguments)};window.gtag("js",new Date);window.gtag("config","G-Z8QTHYBHP3");var loadGa=function(){var script=document.createElement("script");script.async=true;script.src="https://www.googletagmanager.com/gtag/js?id=G-Z8QTHYBHP3";document.head.appendChild(script)};var scheduleGa=function(){if("requestIdleCallback"in window){window.requestIdleCallback(loadGa,{timeout:4e3})}else{window.setTimeout(loadGa,1e3)}};if(document.readyState==="complete")scheduleGa();else window.addEventListener("load",scheduleGa,{once:true})})();</script>
-		<script>(function(w,d){var loaded=false;w.__loadGtm=function(){if(loaded)return;loaded=true;w.dataLayer=w.dataLayer||[];w.dataLayer.push({"gtm.start":new Date().getTime(),event:"gtm.js"});var j=d.createElement("script");j.async=true;j.src="https://www.googletagmanager.com/gtm.js?id=GTM-T9CBCLPX";d.head.appendChild(j)};if(location.pathname==="/auth"||location.pathname.indexOf("/auth/")===0){w.__loadGtm();return}var scheduleGtm=function(){if("requestIdleCallback"in w){w.requestIdleCallback(w.__loadGtm,{timeout:4e3})}else{w.setTimeout(w.__loadGtm,1e3)}};if(d.readyState==="complete")scheduleGtm();else w.addEventListener("load",scheduleGtm,{once:true})})(window,document);</script>
-		<script>(function(){var token=localStorage.getItem("token");var activeCookieV2=localStorage.getItem("web_session_mode")==="cookie_v2";var pendingCookieV2OAuth=sessionStorage.getItem("web_session_pending_mode")==="cookie_v2"&&!!sessionStorage.getItem("oauth_provider");var readOAuthExit=function(){return false?localStorage.getItem("global_cn_oauth_exit"):null};var oauthExit=readOAuthExit();var pendingTokenV2OAuth=sessionStorage.getItem("web_session_pending_mode")==="token_v2"&&!!sessionStorage.getItem("oauth_provider");var path=location.pathname.replace(/\/+$/,"");var blockedRoute=false;var freshOAuth=path==="/auth"&&(pendingTokenV2OAuth||pendingCookieV2OAuth)||(path==="/auth/oauth/authorize"||path==="/device")&&!!oauthExit&&sessionStorage.getItem("global_cn_oauth_login_version")===oauthExit;var oauthExitBlocked=function(){return blockedRoute||readOAuthExit()!==oauthExit||!!oauthExit&&!freshOAuth};var cookieV2=activeCookieV2||pendingCookieV2OAuth;var base=window.WEBUI_BASE_URL||"";var crossOrigin=false;try{crossOrigin=!!base&&new URL(base,location.href).origin!==location.origin}catch(e){}var lang=localStorage.locale??(navigator.language.includes("zh")?"zh-CN":"en-US");var config={credentials:cookieV2&&!crossOrigin?"same-origin":"include",headers:Object.assign({Accept:"application/json","Content-Type":"application/json"},!cookieV2&&token?{Authorization:"Bearer "+token}:{},{"Accept-Language":lang})};var throwIfNotOk=function(res){if(!res.ok){var meta={status:res.status};var retryAfter=Number(res.headers.get("Retry-After"));if(retryAfter>0)meta.retry_after_seconds=retryAfter;return res.json().then(function(e){if(e&&typeof e==="object"&&!Array.isArray(e))throw Object.assign(meta,e);throw Object.assign(meta,{detail:e})},function(){throw meta})}return res.json()};var tokenV2=localStorage.getItem("web_session_mode")==="token_v2";localStorage.removeItem("web_session_access_deadline");var bearer=function(){var current=localStorage.getItem("token");config.headers=Object.assign({},config.headers);if(!cookieV2&&current)config.headers.Authorization="Bearer "+current;else delete config.headers.Authorization;return current};var refresh=function(){var replaced=function(){return oauthExitBlocked()||localStorage.getItem("token")!==token};if(replaced())return Promise.resolve();return fetch(base+"/api/v1/auths/refresh",{method:"POST",credentials:"include",headers:Object.assign({"X-WebUI-CSRF":"1"},config.headers),body:"{}"}).then(async function(res){if(replaced())return;if(res.status===403){var error=await res.json().catch(function(){return null});if(replaced())return;if(error&&(error.code==="USER_BLOCKED"||error.detail&&error.detail.code==="USER_BLOCKED")){throw error}}if(tokenV2&&!res.ok&&res.status<500&&res.status!==429){localStorage.removeItem("token");localStorage.removeItem("web_session_mode");return}if(res.status===409){localStorage.setItem("web_session_upgrade_declined",String(Date.now()));return}if(!res.ok)return;return res.json().then(function(body){if(replaced())return;var data=body&&body.data||{};if(!data.token)return;localStorage.setItem("token",data.token);localStorage.setItem("web_session_mode","token_v2");window.TOKEN_SESSION_EXPIRY={token:data.token,expiresIn:typeof data.expires_in==="number"&&data.expires_in>=0?data.expires_in:null,receivedAt:Date.now()}})},function(){})};var fetchConfig=function(){var request=config;if(oauthExitBlocked()){var headers=Object.assign({},config.headers);delete headers.Authorization;request={credentials:"omit",headers}}return fetch(base+"/api/config",request).then(throwIfNotOk)};var refreshFirst=!oauthExitBlocked()&&!cookieV2&&(pendingTokenV2OAuth||tokenV2&&!!token);var conf=refreshFirst?null:fetchConfig();var ready=refreshFirst?refresh():oauthExitBlocked()||cookieV2||!token?Promise.resolve():conf.then(function(c){var ws=c&&c.web_session;var declinedAt=Number(localStorage.getItem("web_session_upgrade_declined"))||0;var declined=Date.now()-declinedAt<864e5;if(ws&&ws.token_v2_issue_enabled===true&&!declined)return refresh()},function(){});var authed=ready.then(bearer);if(!conf)conf=authed.then(fetchConfig);var sessionToken;var session=authed.then(function(current){sessionToken=current;if(oauthExitBlocked())return null;return fetch(base+"/api/v1/auths/"+(cookieV2?"?session_mode=cookie_v2":""),config).then(throwIfNotOk)});var models=authed.then(function(current){if(oauthExitBlocked())return;return current||cookieV2?fetch(base+"/api/models",config):session.then(function(){if(!oauthExitBlocked())return fetch(base+"/api/models",config)})});var settings=authed.then(function(current){if(oauthExitBlocked())return false;return(current||cookieV2)&&fetch(base+"/api/v1/users/user/settings",config).then(throwIfNotOk)});window.TOKEN_SESSION_READY=ready;window.GLOBAL_FETCHES={session,config:conf,models,settings,sessionReplaced:function(){return!cookieV2&&sessionToken!==void 0&&sessionToken!==localStorage.getItem("token")},oauthExitBlocked};session.catch(function(){});conf.catch(function(){});if(models)models.catch(function(){});if(settings)settings.catch(function(){})})();</script>
-		<script type="module" crossorigin src="https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/index-d3e3W4Ul.js"></script>
-		<link rel="stylesheet" crossorigin href="https://z-cdn.chatglm.cn/z-ai/frontend/prod-fe-1.2.104/assets/index-B0f4WXzg.css">
-	</head>
-	<body>
-		<noscript>
-			<iframe
-				src="https://www.googletagmanager.com/ns.html?id=GTM-T9CBCLPX"
-				height="0"
-				width="0"
-				style="display: none; visibility: hidden"
-			></iframe>
-		</noscript>
-		<script>(function(){var rumEnv=location.hostname==="chat.z.ai"?"prod":"pre";window.__rum={pid:"j2c03hoppk@9a8be198b65ba4b",endpoint:"https://j2c03hoppk-default-cn.rum.aliyuncs.com",env:rumEnv,spaMode:"history",collectors:{perf:true,webVitals:false,api:true,staticResource:true,jsError:true,consoleError:false,action:true},tracing:false,parseViewName:function(url){var pathname=new URL(url).pathname;if(!pathname)return"/";return pathname.replace(/(.*)\/[a-f0-9-]+$/g,"$1")},evaluateApi:function(options,response){var traceId=response?.headers?.get?.("X-Trace-Id")||"unknown";return{name:options.url.replace(/\/[a-f0-9-]{36}/g,"/**"),properties:{traceId}}}};window.RUM_READY=new Promise(function(resolve){var loadRum=function(){var script=document.createElement("script");script.crossOrigin="anonymous";script.src="https://sdk.rum.aliyuncs.com/v2/browser-sdk.js";script.onload=function(){resolve(window.RumSDK)};script.onerror=function(){resolve(void 0)};document.body.insertBefore(script,document.body.firstChild)};var scheduleRum=function(){if("requestIdleCallback"in window){window.requestIdleCallback(loadRum,{timeout:4e3})}else{window.setTimeout(loadRum,1e3)}};if(document.readyState==="complete")scheduleRum();else window.addEventListener("load",scheduleRum,{once:true})})})();</script>
-		<div id="app" style="display: contents"></div>
-	</body>
-</html>
+name: pattern-sweep
+
+# NSE F&O Pattern Scanner (SOP Volume V) - 15m/30m winner-pattern engine.
+# GitHub cron is ALWAYS in UTC. IST = UTC + 5:30.
+# "*/10 3-9 * * 1-5" fires every 10 minutes from 03:00 to 09:50 UTC,
+# which is 08:30 to 15:20 IST, Monday to Friday. The second cron adds
+# 10:05 and 10:15 UTC (15:35 / 15:45 IST) so the end-of-day journal
+# close still runs even when GitHub skips or delays the last firings.
+# The scanner reads the IST clock itself and exits quickly whenever
+# there is nothing to do, so extra firings cost ~10 seconds.
+#
+# Failure visibility: when NO market data comes back at all, the
+# scanner sends a Telegram "SCANNER DATA FAILURE" alert and exits with
+# code 1 - this step retries once and then turns the run RED so a dead
+# data feed can never look like a quiet market again.
+
+on:
+  schedule:
+    - cron: "*/10 3-9 * * 1-5"   # 08:30-15:20 IST every 10 min
+    - cron: "5,15 10 * * 1-5"    # 15:35 + 15:45 IST journal close safety
+  workflow_dispatch: {}   # the manual "Run workflow" button
+
+permissions:
+  contents: write         # needed to commit reports, journal, patterns.json
+
+concurrency:
+  group: market-sweep     # never run two sweeps at once
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade -r requirements.txt \
+            || pip install --upgrade yfinance pandas numpy requests
+
+      - name: Run the pattern scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python scanner.py || (echo "scanner failed - retrying once in 90s"; sleep 90; python scanner.py)
+
+      - name: Commit the reports
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "pattern scanner run [skip ci]"
