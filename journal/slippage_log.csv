@@ -1,1 +1,2 @@
 Date,SignalTime,Symbol,Direction,Setup,Trigger,BestRunPct,ExpiredAt,Outcome,Mode,Notes
+2026-12-22,10:49,SHRIRAMFIN,SHORT,P4_NR7_15M,874.25,2.30,15:10,SLIPPAGE (never retraced to trigger),TRADE,NR7 15m range expansion | NIFTY DOWN (score -2)
