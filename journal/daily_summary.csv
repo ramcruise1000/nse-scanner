@@ -26,3 +26,4 @@ Date,Trades,Tracking,Wins,Losses,Flats,Open,WinRatePct,T1HitPct,T2HitPct,AvgMaxR
 2026-12-21,0,0,0,0,0,0,0.0,,,,0.000,0.00,NO,PASSED,no qualifying setups today
 2026-12-22,3,0,0,3,0,0,0.0,33.3,33.3,0.85,-2.440,-482.80,YES,FAILED,circuit breaker: day limit -2R / 3-loss streak
 2026-12-23,0,0,0,0,0,0,0.0,,,,0.000,0.00,NO,PASSED,no qualifying setups today
+2026-12-24,0,0,0,0,0,0,0.0,,,,0.000,0.00,NO,PASSED,no qualifying setups today
