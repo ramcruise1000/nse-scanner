@@ -594,8 +594,14 @@ def sig_p2(sym, b, vwap, ctx, apct):
         return None
     open_px = float(b["Open"].iloc[0])
     # VWAP at each 30m bar's CLOSE = the 15m VWAP value of the bar that
-    # ends the 30m bin (label + 15 min)
+    # ends the 30m bin (label + 15 min). CRITICAL: after reindexing, the
+    # index must be mapped BACK to the bin labels, otherwise the
+    # b30["Close"] > v30 comparison below compares differently-labelled
+    # series and RAISES "Can only compare identically-labeled Series
+    # objects" - the live loop swallows that, and P2 silently never
+    # fires again (the zero-signal bug of December 2026).
     v30 = vwap.reindex(b30.index + pd.Timedelta(minutes=15)).ffill()
+    v30.index = b30.index
     if open_px >= 1.002 * ctx["prev_close"]:          # trend-UP day
         if (b30["Close"] > v30).mean() < 0.7:
             return None
@@ -1611,18 +1617,50 @@ def write_report(path, lines):
 
 
 def send_telegram(text):
+    """Send a report to Telegram in 3500-char chunks. EVERY failure mode
+    prints a LOUD line into the GitHub Actions log, so a green run with
+    no message in Telegram can always be diagnosed from the log:
+      * "TELEGRAM NOT CONFIGURED ..."  -> the two repo secrets are
+        missing or misnamed. They must be created under Settings ->
+        Secrets and variables -> Actions -> Secrets -> "Repository
+        secrets" with the EXACT names TELEGRAM_BOT_TOKEN and
+        TELEGRAM_CHAT_ID (values are the user's existing bot token and
+        chat id - no new tokens are ever needed).
+      * "TELEGRAM SEND FAILED (HTTP 401) ... Unauthorized" -> the bot
+        token VALUE is wrong or was revoked in BotFather.
+      * "(HTTP 400) ... chat not found" -> the chat id VALUE is wrong.
+      * "(HTTP 403) ... bot can't initiate conversation / blocked" ->
+        open the bot in Telegram and press Start once, then re-run.
+      * "TELEGRAM OK (part N delivered ...)" -> delivered successfully."""
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat = os.environ.get("TELEGRAM_CHAT_ID")
     if not tok or not chat:
+        print("TELEGRAM NOT CONFIGURED: TELEGRAM_BOT_TOKEN and/or "
+              "TELEGRAM_CHAT_ID are empty in this run. Nothing was sent. "
+              "Add them under Settings -> Secrets and variables -> "
+              "Actions -> Secrets -> Repository secrets (exact names, "
+              "no spaces, same spellings).")
         return
     for i in range(0, len(text), 3500):
+        part = i // 3500 + 1
         try:
-            requests.post(
+            r = requests.post(
                 f"https://api.telegram.org/bot{tok}/sendMessage",
                 data={"chat_id": chat, "text": text[i:i + 3500]},
                 timeout=15)
-        except Exception:
-            pass
+            try:
+                body = r.json()
+            except ValueError:
+                body = {}
+            if body.get("ok"):
+                print(f"TELEGRAM OK (part {part} delivered, "
+                      f"HTTP {r.status_code})")
+            else:
+                print(f"TELEGRAM SEND FAILED (HTTP {r.status_code}): "
+                      f"error_code={body.get('error_code', '?')} "
+                      f"description={body.get('description', r.text[:200])}")
+        except Exception as exc:
+            print(f"TELEGRAM SEND ERROR (network): {exc}")
 
 
 def pat_line(g):
@@ -1668,6 +1706,22 @@ def card(s, new):
 # ------------------------------------------------------------------
 
 def main():
+    # One-shot Telegram self-test: when TELEGRAM_SELFTEST is set (the
+    # workflow's "Send a Telegram test message" checkbox sets it), send
+    # a single test message and exit. Works at ANY hour of the day - no
+    # market, no data fetch, no schedule needed - so the bot token and
+    # chat id can be proven at any time without waiting for a sweep.
+    if os.environ.get("TELEGRAM_SELFTEST", "").strip().lower() in (
+            "1", "true", "yes", "on"):
+        ts = now_ist()
+        send_telegram("TELEGRAM SELF-TEST OK - this chat is connected to "
+                      f"the pattern-scanner bot ({ts:%d-%b-%Y %H:%M} IST). "
+                      "If you can read this, all signal alerts will arrive "
+                      "in this chat.")
+        print("TELEGRAM_SELFTEST finished: look for 'TELEGRAM OK' above "
+              "(delivered) or the failure reason that was printed.")
+        return
+
     now = now_ist()
     ph = phase_of(now)
     print(f"pattern scanner at {now:%Y-%m-%d %H:%M} IST -> phase {ph}")
@@ -1915,22 +1969,58 @@ def main():
         lines += library_status_lines(lib)
         lines.append("")
         found = []
+        # CATCH-UP SCAN: evaluate EVERY closed bar the scanner has not
+        # seen yet, not just the latest one. GitHub's scheduler skips or
+        # delays 10-minute slots (and may not fire at all until triggered
+        # manually), and the old code scanned only b[-1] per sweep - so
+        # every bar landing in a gap was NEVER scanned and its signal
+        # died silently. scanned_upto (persisted in state.json) replays
+        # exactly the missed bars; state["fired"] + pass_keys still
+        # guarantee each setup fires at most once per day.
+        cut_txt = state.get("scanned_upto", "")
+        try:
+            cut = dt.datetime.fromisoformat(cut_txt) if cut_txt else None
+        except ValueError:
+            cut = None
+        pass_keys = set(state["fired"].keys())
+        max_lbl = cut
         for s, b in bars.items():
             f = ctx.get(s)
             if not f:
                 continue
-            v = vwap_of(b)
-            for fn, args in ((sig_p1, (b, v, f["apct"])),
-                             (sig_p2, (b, v, f, f["apct"])),
-                             (sig_p3, (b, v, f["apct"])),
-                             (sig_p4, (b, v, f, f["apct"]))):
-                try:
-                    r = fn(s, *args)
-                except Exception:
-                    r = None
-                if not r:
+            if cut is None:
+                labels = list(b.index)      # first sweep: full catch-up
+            else:
+                labels = list(b.index[b.index > cut])
+                if not labels:
                     continue
-                found.append((r, b, v, f))
+            for lbl in labels:
+                sl = b.loc[:lbl]            # session bars up to this bar
+                vsl = vwap_of(sl)           # VWAP as of that bar's close
+                for fn, args in ((sig_p1, (sl, vsl, f["apct"])),
+                                 (sig_p2, (sl, vsl, f, f["apct"])),
+                                 (sig_p3, (sl, vsl, f["apct"])),
+                                 (sig_p4, (sl, vsl, f, f["apct"]))):
+                    try:
+                        r = fn(s, *args)
+                    except Exception as exc:
+                        # never silent again: log once per detector per run
+                        if not getattr(fn, "_warned", False):
+                            print(f"DETECTOR FAILURE (visible now): "
+                                  f"{getattr(fn, '__name__', fn)} on {s}: "
+                                  f"{exc!r} - while this error persists the "
+                                  "setup can never fire.")
+                            fn._warned = True
+                        r = None
+                    if not r or r["key"] in pass_keys:
+                        continue
+                    pass_keys.add(r["key"])
+                    found.append((r, sl, vsl, f))
+            last = b.index[-1]
+            if max_lbl is None or last > max_lbl:
+                max_lbl = last
+        if max_lbl is not None:
+            state["scanned_upto"] = max_lbl.isoformat()
         new = [(r, b, v, f) for r, b, v, f in found
                if r["key"] not in state["fired"]]
         # grade every candidate against the 5-day library (never blocks)
