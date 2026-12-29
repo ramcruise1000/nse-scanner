@@ -5,10 +5,12 @@ NSE F&O Pattern Scanner - SOP Volume V (15m / 30m winner-pattern engine)
 Replaces the Volume IV 5-minute scanner. Signals are generated on CLOSED
 15-minute and 30-minute bars (larger, calmer timeframes), and every
 signal is graded against a PATTERN LIBRARY built from the WINNING
-setups of the last 5 trading sessions: the scanner replays its four
-setup logics over each of the last 5 sessions, keeps the setups that
-reached at least 1:1 before their stop ("winning patterns"), and today
-fires the SAME feature signatures with their measured 5-day win rates.
+setups of the last LEARN_DAYS trading sessions (5 by default, 3-15 via
+the LEARN_DAYS env var, recommended 5-10): the scanner replays its four
+setup logics over each of those sessions, folds in the REAL journal
+outcomes of the same window (closed learning loop), keeps the setups
+that reached at least 1:1 before their stop ("winning patterns"), and
+today fires the SAME feature signatures with their measured win rates.
 
 Every signal card carries FIVE levels - T1 (1:1), T2 (1:2), T3 (1:3),
 T4 (1:4), T5 (1:5) - because accuracy is anchored on the near targets:
@@ -25,24 +27,32 @@ Setup logics (all on CLOSED bars - a bar counts only after it ends):
   P4  15m NR7 / Inside-day range expansion, 09:45-13:15
 
 Pattern learning (the core of Volume V):
-  * build_library() replays P1-P4 over the last 5 sessions with the
-    SAME detectors the live scan uses (no look-ahead: at each closed
-    bar it only sees bars up to that bar). Entry = signal bar close,
-    stop per the logic, then it walks the session's later 15m bars:
-    T1..T5 flags + best R reached before the stop. A setup is a
+  * build_library() replays P1-P4 over the last LEARN_DAYS sessions
+    (5 by default, 3-15 via the LEARN_DAYS env var, recommended 5-10)
+    with the SAME detectors the live scan uses (no look-ahead: at each
+    closed bar it only sees bars up to that bar). Entry = signal bar
+    close, stop per the logic, then it walks the session's later 15m
+    bars: T1..T5 flags + best R reached before the stop. A setup is a
     WINNING pattern if it reached 1:1 (T1) before its stop.
+  * merge_journal() then folds the REAL outcomes of the same window
+    (trade_journal.csv rows with T1Hit..T5Hit + MaxR, strictly before
+    today) into the same buckets - the learning loop is closed on
+    actual fills, not just replays.
   * every setup is bucketed by features - logic, side, session phase
     (early/midday), gap direction (up/down/flat), VWAP side - and the
     bucket stats (n, T1 hit rate, T2 hit rate, avg best R) are stored
     in patterns.json (committed by the workflow, rebuilt every day).
   * live setups look up their feature key in a 4-level ladder
     (exact bucket -> phase bucket -> logic/side -> global) and the
-    card prints the matched 5-day win rates. Grade A = T1 hit rate
+    card prints the matched win rates. Grade A = T1 hit rate
     >= 60% with >= 4 samples; B >= 45%; C below; BASE = no history
-    yet. The grade RANKS signals (A-patterns fill the daily budget
-    first) and is printed - it NEVER blocks a signal, so the scanner
-    can never go silent the way a benching learner can. With no
-    library at all every setup still fires as BASE.
+    yet. Routing follows the goal split: WINNING patterns (A/B)
+    fire as live TRADE signals (A fills the daily budget first);
+    FAILING patterns (C, measured with >= 4 samples) NEVER fire -
+    they are routed to the TRACKING study channel (journaled on a
+    retrace, graded, folded back into tomorrow's library by
+    merge_journal) and are never alerted. BASE fires only while
+    the library is still empty (cold start).
 
 Kept from Volume IV (proven machinery):
   * fill-confirmation gate: a signal is journaled only when price
@@ -112,8 +122,20 @@ CAP_TRADES_DAY = 10     # daily trade budget: the 10th TRADE fill stops it
 COST_RS       = 60      # estimated round-trip cost per trade (reporting)
 MARGIN_MULT   = 5       # SEBI intraday (MIS) leverage ceiling for sizing
 
-# --- pattern library (last-5-sessions winner replay) ---
-LEARN_DAYS     = 5      # sessions replayed into the library
+# --- pattern library (last-N-sessions winner replay) ---
+
+def learn_days_from_env(default=5):
+    """LEARN_DAYS from the environment (LEARN_DAYS env var), clamped
+    to 3..15. Invalid/absent values fall back to the default 5."""
+    raw = os.environ.get("LEARN_DAYS", "")
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(3, min(15, v))
+
+
+LEARN_DAYS     = learn_days_from_env()   # sessions replayed (default 5)
 LEARN_MIN_BARS = 6      # min closed 15m bars for a session to count
 LADDER = (("full", 3), ("phase", 5), ("logic_side", 6), ("global", 1))
 GRADE_A_WR  = 0.60      # grade A needs T1 hit rate >= 60% ...
@@ -719,9 +741,10 @@ def make_signal(sid, sym, r, why, tf):
 #
 # Live setups look up their key in a 4-level ladder so even a sparse
 # bucket always yields statistics (exact -> phase -> logic/side ->
-# global). The grade RANKS the signals on the card and fills the
-# daily budget with the best patterns first - it NEVER blocks anything,
-# and with no library at all every setup still fires as BASE.
+# global). The grade ROUTES the signals: A/B (winning patterns) fill
+# the daily budget, best first; C (failing patterns) goes to the
+# TRACKING study channel - journaled, graded, never alerted; BASE
+# fires only while the library is empty (cold start).
 # ------------------------------------------------------------------
 
 def gap_bucket(open_px, prev_close):
@@ -903,10 +926,72 @@ def load_library(day):
     return None
 
 
+def merge_journal(lib, tj_rows, day, log=print):
+    """Close the learning loop: fold the REAL outcomes of past sessions
+    (trade_journal.csv rows with Pattern + T1Hit..T5Hit + MaxR) into
+    the library's bucket stats, with the same weight as replayed
+    setups.
+
+    Rules:
+      * only rows STRICTLY BEFORE today (today's own rows describe
+        signals the scanner is currently firing - using them would be
+        self-fulfilling),
+      * only v5 rows that carry a full 5-field Pattern bucket key
+        ("P4|SHORT|M|F|B"); legacy Volume IV rows have no Pattern
+        column and are skipped,
+      * blend is idempotent per run: patterns.json is always saved
+        BEFORE the merge, so a reload re-merges from the same clean
+        base and never double-counts.
+    Returns the number of journal rows folded in (also stored in
+    lib["journal_rows"] - in memory only, never persisted)."""
+    if not lib or not tj_rows:
+        return 0
+    day_s = str(day)
+    used = 0
+    for r in tj_rows:
+        if r.get("Date") == day_s or not (r.get("Date") or "").strip():
+            continue
+        if r.get("Date", "") >= day_s:
+            continue
+        key = (r.get("Pattern") or "").strip()
+        parts = key.split("|")
+        if len(parts) != 5:
+            continue
+        try:
+            max_r = float(r.get("MaxR") or 0.0)
+        except (TypeError, ValueError):
+            max_r = 0.0
+        hits = {f"t{k}": 1 if r.get(f"T{k}Hit") == "Y" else 0
+                for k in RR_LEVELS}
+        lskey = "|".join(parts[:2])
+        pkey = "|".join(parts[:3])
+        for field, k in (("full", key), ("phase", pkey),
+                         ("logic_side", lskey), ("global", None)):
+            if field == "global":
+                st = lib.setdefault("global", {"n": 0, "sum_maxr": 0.0,
+                                               **{f"t{x}": 0
+                                                  for x in RR_LEVELS}})
+            else:
+                st = (lib.setdefault(field, {})
+                      .setdefault(k, {"n": 0, "sum_maxr": 0.0,
+                                      **{f"t{x}": 0 for x in RR_LEVELS}}))
+            st["n"] += 1
+            st["sum_maxr"] += max_r
+            for kk, vv in hits.items():
+                st[kk] += vv
+        used += 1
+    lib["journal_rows"] = used
+    if used:
+        log(f"pattern library: merged {used} real journal outcome(s) "
+            f"from sessions before {day_s} (closed learning loop)")
+    return used
+
+
 def pattern_grade(lib, logic, side, feat):
     """Ladder lookup for one live setup. Returns a dict with the grade
     (PATTERN-A / PATTERN-B / PATTERN-C / BASE), the ladder level used,
-    sample size n, T1/T2 hit rates and avg best R. NEVER blocks."""
+    sample size n, T1/T2 hit rates and avg best R. The grade routes:
+    A/B trade, C goes to the study channel, BASE = cold start."""
     base = {"grade": "BASE", "level": "none", "n": 0, "wr1": 0.0,
             "wr2": 0.0, "t1w": 0, "t2w": 0, "avg_maxr": 0.0}
     if not lib or not lib.get("global", {}).get("n"):
@@ -947,19 +1032,27 @@ def min_n_for(field):
 def library_status_lines(lib):
     """Header block: what the library knows right now."""
     if not lib or not lib.get("global", {}).get("n"):
-        return ["Pattern library: EMPTY - signals fire with BASE grade "
-                "(no 5-day history yet, nothing is blocked)."]
+        return [f"Pattern library: EMPTY - signals fire with BASE grade "
+                f"(no {LEARN_DAYS}-session history yet, nothing is "
+                f"blocked)."]
     g = lib["global"]
     n = int(g["n"])
     wr1 = 100.0 * g["t1"] / n
     wr2 = 100.0 * g["t2"] / n
     ses = ", ".join(lib.get("sessions", []))
-    return [f"Pattern library: {n} setups replayed from the last "
-            f"{len(lib.get('sessions', []))} sessions ({ses}) - "
-            f"global T1 hit {wr1:.0f}% / T2 hit {wr2:.0f}%.",
-            "Grades: A = 5-day T1 hit rate >= 60% (n>=4), B >= 45%, "
-            "C below, BASE = no history. Grading ranks signals; it "
-            "never blocks one."]
+    out = [f"Pattern library: {n} setups replayed from the last "
+           f"{len(lib.get('sessions', []))} sessions ({ses}) - "
+           f"global T1 hit {wr1:.0f}% / T2 hit {wr2:.0f}%.",
+           f"Grades: A = {LEARN_DAYS}-session T1 hit rate >= "
+           f"{100 * GRADE_A_WR:.0f}% (n>={GRADE_A_N}), B >= "
+           f"{100 * GRADE_B_WR:.0f}%, C below, BASE = no history. "
+           f"Routing: A/B fire as TRADE; C is a failing pattern - study "
+           f"only (TRACKING, never alerted); BASE = library empty."]
+    jr = lib.get("journal_rows") or 0
+    if jr:
+        out.append(f"Closed learning loop: stats include {jr} real "
+                   f"journal outcome(s) from past sessions.")
+    return out
 
 
 def top_pattern_lines(lib, limit=8):
@@ -1586,15 +1679,30 @@ def trades_taken_today(rows, day):
                and r.get("Mode", "TRADE") == "TRADE")
 
 
-def fire_mode(committed):
+def fire_mode(committed, grade="BASE", gn=0, wr1=0.0):
     """Mode of a newly fired signal. TRADE = actionable, counts against
     the daily cap. TRACKING = journaled + graded for self-study but NOT
-    alerted. NOTHING benches a signal in Volume V - the pattern grade
-    ranks signals, it never blocks one; the only TRACKING trigger is the
-    exhausted daily cap."""
+    alerted.
+
+    Routing (the goal split):
+      * PATTERN-C - a FAILING pattern bucket (T1 hit rate below 45%
+        over the rolling library, with at least GRADE_A_N samples so a
+        tiny noisy bucket can never demote a signal) NEVER trades. It
+        goes to the TRACKING study channel: journaled on a retrace,
+        graded (T1Hit..T5Hit + MaxR), and folded back into the next
+        day's library by merge_journal(). Enhanced learning, no live
+        signal.
+      * the exhausted daily cap routes to TRACKING as before.
+      * PATTERN-A / PATTERN-B - WINNING patterns - trade.
+      * BASE trades only while the library is empty (cold start):
+        once the library holds one setup, the ladder always matches
+        some level and BASE disappears by itself."""
     if committed >= CAP_TRADES_DAY:
         return "TRACKING", (f"daily cap {CAP_TRADES_DAY}/"
                             f"{CAP_TRADES_DAY} - self-study")
+    if grade == "PATTERN-C" and gn >= GRADE_A_N:
+        return "TRACKING", (f"failing pattern (T1 hit {100 * wr1:.0f}%, "
+                            f"n={gn}) - study only, not alerted")
     return "TRADE", ""
 
 
@@ -1664,10 +1772,12 @@ def send_telegram(text):
 
 
 def pat_line(g):
-    """The 5-day pattern statistics line on a signal card."""
+    """The N-session pattern statistics line on a signal card."""
     if g["grade"] == "BASE" or not g["n"]:
-        return "5-day pattern: no history yet (BASE grade - fires anyway)"
-    return (f"5-day pattern [{g['level']} match, n={g['n']}]: "
+        return (f"{LEARN_DAYS}-session pattern: no history yet "
+                "(BASE grade - fires anyway)")
+    return (f"{LEARN_DAYS}-session pattern [{g['level']} match, "
+            f"n={g['n']}]: "
             f"T1 hit {100 * g['wr1']:.0f}% ({g['t1w']}/{g['n']}) | "
             f"T2 {100 * g['wr2']:.0f}% ({g['t2w']}/{g['n']}) | "
             f"avg best {g['avg_maxr']:+.1f}R")
@@ -1861,6 +1971,14 @@ def main():
                 lib = None                # the sweep - BASE-grade signals
                 print(f"pattern library: build FAILED ({exc}) - "
                       "signals fire with BASE grade this run.")
+        if lib is not None:
+            # close the learning loop: fold real past-session journal
+            # outcomes into the bucket stats (idempotent - patterns.json
+            # is saved before the merge, today's rows are excluded)
+            try:
+                merge_journal(lib, tj_rows, day)
+            except Exception as exc:
+                print(f"pattern library: journal merge skipped ({exc})")
 
     lines = [f"# NSE F&O Pattern Scanner - {day:%d %b %Y} {now:%H:%M} IST "
              f"(phase {ph})", ""]
@@ -1909,8 +2027,9 @@ def main():
                      (", ".join(sorted(nr7)) or "none"))
         lines.append("")
         lines.append("Wait for 09:30. The first LIVE sweep builds the "
-                     "5-day pattern library, then P1-P4 setups fire on "
-                     "closed 15m/30m bars with their T1-T5 levels.")
+                     f"{LEARN_DAYS}-session pattern library, then P1-P4 "
+                     "setups fire on closed 15m/30m bars with their "
+                     "T1-T5 levels.")
         if stale:
             lines += ["", f"Journal: force-closed {stale} stale open "
                           "signal(s) left over from earlier sessions."]
@@ -1956,7 +2075,8 @@ def main():
                      "(today included) automatically.")
         if lib and lib.get("full"):
             lines += ["", "Top pattern buckets of the current library "
-                          "(what worked / failed over the last 5 sessions):"]
+                          f"(what worked / failed over the last "
+                          f"{LEARN_DAYS} sessions):"]
             lines += top_pattern_lines(lib)
         else:
             lines.append("Current library not available in this run - "
@@ -2023,7 +2143,8 @@ def main():
             state["scanned_upto"] = max_lbl.isoformat()
         new = [(r, b, v, f) for r, b, v, f in found
                if r["key"] not in state["fired"]]
-        # grade every candidate against the 5-day library (never blocks)
+        # grade every candidate against the N-session library (never
+        # blocks)
         for r, b, v, f in new:
             side = "LONG" if r["t5"] > r["entry"] else "SHORT"
             feat = setup_features(r, b, v, f)
@@ -2038,7 +2159,8 @@ def main():
                      + sum(1 for p in pend
                            if p.get("sig", {}).get("mode", "TRADE") == "TRADE"))
         # A-grade patterns fill the budget first: sort the sweep's new
-        # signals by grade, then by 5-day T1 hit rate, then by sample size
+        # signals by grade, then by library T1 hit rate, then by sample
+        # size
         new.sort(key=lambda rb: (GRADE_RANK.get(rb[0]["grade"], 3),
                                  -rb[0]["_g"]["wr1"], -rb[0]["_g"]["n"]))
         provided, withheld = [], []
@@ -2046,7 +2168,9 @@ def main():
             state["fired"][r["key"]] = f"{now:%H:%M}"
             r["regime"] = (f"NIFTY {REG_NAME[nifty_side]} "
                            f"(score {nifty_score:+d})")
-            r["mode"], r["mode_why"] = fire_mode(committed)
+            r["mode"], r["mode_why"] = fire_mode(committed, r["grade"],
+                                                 r["_g"]["n"],
+                                                 r["_g"]["wr1"])
             if r["mode"] == "TRADE":
                 committed += 1
                 r["budget"] = f"{committed}/{CAP_TRADES_DAY}"
@@ -2070,11 +2194,19 @@ def main():
         elif not withheld:
             lines.append("No qualifying setups right now.")
         if withheld:
-            lines += [f"Daily cap reached - {len(withheld)} further signal(s) "
-                          "detected this sweep are recorded for self-study via "
-                          "the fill gate (journal on a retrace, slippage log "
-                          "if price runs away) but are NOT alerted and NOT "
-                          "shown here.", ""]
+            cap_n = sum(1 for r in withheld if "daily cap" in r["mode_why"])
+            fail_n = len(withheld) - cap_n
+            parts = []
+            if fail_n:
+                parts.append(f"{fail_n} failing-pattern setup(s) (T1 hit "
+                             "rate below 45% with enough library samples) "
+                             "routed to the study channel - journaled as "
+                             "TRACKING on a retrace, never alerted")
+            if cap_n:
+                parts.append(f"{cap_n} post-cap setup(s) recorded for "
+                             "self-study (daily trade cap reached)")
+            lines += ["Not alerted this sweep: " + "; ".join(parts) + ".",
+                      ""]
         if tripped:
             lines += [f"Circuit breaker advisory ({bnote}): the day is "
                           "bleeding - consider standing down, but nothing is "
@@ -2095,13 +2227,17 @@ def main():
                       "logged as slippage and never counted as trades. "
                       "Levels: book 50% at T1 (1:1), 30% at T2 (1:2) and "
                       "trail the last 20% towards T3-T5; move the stop to "
-                      "breakeven once T1 fills. Nothing is blocked today: "
-                      f"every qualifying signal fires as TRADE until the "
-                      f"daily budget of {CAP_TRADES_DAY} is used; the 10th "
-                      "TRADE sends the stop-trading alert and after it "
-                      "further signals are journaled for self-study but not "
-                      "alerted. Self-study (TRACKING) rows are accuracy "
-                      "data - do not take them. New signals stop at 13:30 "
+                      "breakeven once T1 fills. Routing: WINNING patterns "
+                      "(PATTERN-A/B) fire as TRADE until the daily budget "
+                      f"of {CAP_TRADES_DAY} is used; the 10th TRADE sends "
+                      "the stop-trading alert. FAILING patterns "
+                      "(PATTERN-C) never trade - they are journaled as "
+                      "TRACKING study rows on a retrace and feed "
+                      "tomorrow's library. BASE grade = the library is "
+                      "still empty (cold start); those fire until the "
+                      "first library build. Self-study (TRACKING) rows "
+                      "are accuracy data - do not take them. New signals "
+                      "stop at 13:30 "
                       "IST. If T1 has not filled by 14:45, square off by "
                       "15:05. Never widen a stop. Never take a second entry "
                       "in the same stock on the same setup today."]
