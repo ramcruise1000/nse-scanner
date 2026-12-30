@@ -1,2 +1,12 @@
 Date,SignalTime,Symbol,Direction,Setup,Trigger,BestRunPct,ExpiredAt,Outcome,Mode,Notes
 2026-12-22,10:49,SHRIRAMFIN,SHORT,P4_NR7_15M,874.25,2.30,15:10,SLIPPAGE (never retraced to trigger),TRADE,NR7 15m range expansion | NIFTY DOWN (score -2)
+2026-12-30,10:46,PATANJALI,SHORT,P1_ORB_15M,292.80,24.97,15:17,SLIPPAGE (never retraced to trigger),TRACKING,"15m ORB break, 2x volume, VWAP aligned | NIFTY DOWN (score -4)"
+2026-12-30,11:12,POLYCAB,SHORT,P4_NR7_15M,6965.50,2.58,15:17,SLIPPAGE (never retraced to trigger),TRADE,NR7 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,11:12,IGL,SHORT,P4_NR7_15M,144.59,3.73,15:17,SLIPPAGE (never retraced to trigger),TRADE,Inside-day 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,11:12,LTF,SHORT,P4_NR7_15M,263.95,3.96,15:17,SLIPPAGE (never retraced to trigger),TRADE,NR7 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,12:04,DRREDDY,SHORT,P4_NR7_15M,1346.00,1.19,15:17,SLIPPAGE (never retraced to trigger),TRADE,NR7 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,12:04,OIL,SHORT,P2_VWAP_30M,421.35,2.11,15:17,SLIPPAGE (never retraced to trigger),TRACKING,30m VWAP pullback rejection on trend day | NIFTY DOWN (score -5)
+2026-12-30,12:47,GNFC,SHORT,P4_NR7_15M,416.20,1.47,15:17,SLIPPAGE (never retraced to trigger),TRACKING,Inside-day 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,12:47,IDBI,SHORT,P4_NR7_15M,71.39,1.32,15:17,SLIPPAGE (never retraced to trigger),TRACKING,NR7 15m range expansion | NIFTY DOWN (score -5)
+2026-12-30,12:47,NATIONALUM,SHORT,P3_SUPERTREND_30M,276.85,3.16,15:17,SLIPPAGE (never retraced to trigger),TRACKING,"Supertrend(10,3) 30m flip + volume | NIFTY DOWN (score -5)"
+2026-12-30,12:47,POLYCAB,SHORT,P3_SUPERTREND_30M,6891.50,1.53,15:17,SLIPPAGE (never retraced to trigger),TRACKING,"Supertrend(10,3) 30m flip + volume | NIFTY DOWN (score -5)"
