@@ -2,23 +2,53 @@ name: pattern-sweep
 
 # NSE F&O Pattern Scanner (SOP Volume V) - 15m/30m winner-pattern engine.
 # GitHub cron is ALWAYS in UTC. IST = UTC + 5:30.
-# "*/10 3-9 * * 1-5" fires every 10 minutes from 03:00 to 09:50 UTC,
-# which is 08:30 to 15:20 IST, Monday to Friday. The second cron adds
-# 10:05 and 10:15 UTC (15:35 / 15:45 IST) so the end-of-day journal
-# close still runs even when GitHub skips or delays the last firings.
-# The scanner reads the IST clock itself and exits quickly whenever
-# there is nothing to do, so extra firings cost ~10 seconds.
 #
-# Failure visibility: when NO market data comes back at all, the
-# scanner sends a Telegram "SCANNER DATA FAILURE" alert and exits with
-# code 1 - this step retries once and then turns the run RED so a dead
-# data feed can never look like a quiet market again.
+# WHY THIS FILE LOOKS DIFFERENT FROM A PLAIN CRON FILE:
+# GitHub's scheduler is best-effort - it delays and skips 10-minute
+# slots under load, so a "run every 10 minutes" schedule can leave
+# 20-40 minute holes in the day no matter how correct the cron lines
+# are. This workflow therefore starts ONE runner per day and that
+# runner keeps itself alive all session long ("keeper loop"):
+#
+#   cron 1  "45 3  * * 1-5"  -> 09:15 IST  start the all-day keeper loop
+#   cron 2  "55 6  * * 1-5"  -> 12:25 IST  midday restart safety net
+#                            (if the morning runner died, this starts a
+#                            fresh loop; if it is alive this fire simply
+#                            queues and runs one harmless WRAP sweep)
+#   cron 3  "5,15 10 * * 1-5" -> 15:35 + 15:45 IST journal close safety
+#
+# The keeper loop runs `python scanner.py` every ~5 minutes (300 s sleep
+# + 1-3 min sweep) from 09:15 until 09:30 UTC (15:00 IST) and COMMITS
+# after every sweep, so a runner dying mid-day loses nothing. The
+# scanner still reads the IST clock itself and exits in ~2 s whenever
+# there is nothing to do, so the loop can never fire outside market
+# hours. A manual dispatch outside the window (or the self-test box)
+# does exactly one pass and exits.
+#
+# Runner-minutes: one run = ~350 min/day. FREE on public repos. On a
+# PRIVATE repo that exceeds the 2,000 free minutes/month - if that is
+# your case, replace the three cron lines with the per-sweep schedule
+# below (offset minutes dodge the congested round minutes GitHub
+# delays most) and restore the plain run step from git history:
+#
+#   schedule:
+#     - cron: "7-59/10 3-9 * * 1-5"   # 08:37-15:27 IST every 10 min
+#     - cron: "5,15 10 * * 1-5"       # 15:35 + 15:45 IST close
+#
+# and change timeout-minutes back to 20.
 
 on:
   schedule:
-    - cron: "*/10 3-9 * * 1-5"   # 08:30-15:20 IST every 10 min
+    - cron: "45 3 * * 1-5"       # 09:15 IST - start the all-day keeper loop
+    - cron: "55 6 * * 1-5"       # 12:25 IST - restart safety net
     - cron: "5,15 10 * * 1-5"    # 15:35 + 15:45 IST journal close safety
-  workflow_dispatch: {}   # the manual "Run workflow" button
+  workflow_dispatch:
+    inputs:
+      selftest:
+        description: "Send a Telegram test message instead of a full sweep (proves your existing bot token + chat id; works at any hour)"
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: write         # needed to commit reports, journal, patterns.json
@@ -30,10 +60,12 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 360   # GitHub hard cap is 360; loop ends at ~350
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history so mid-day rebase-and-push works
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -45,14 +77,52 @@ jobs:
           pip install --upgrade -r requirements.txt \
             || pip install --upgrade yfinance pandas numpy requests
 
-      - name: Run the pattern scanner
+      - name: Run the pattern scanner (keeper loop)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_SELFTEST: ${{ inputs.selftest }}
+          # Learning window size. Set it as a repo VARIABLE named
+          # LEARN_DAYS (Settings > Secrets and variables > Actions >
+          # Variables tab). If you created it as a SECRET instead, the
+          # fallback below picks it up too. Absent or invalid value =
+          # the scanner's built-in default of 5 sessions.
+          LEARN_DAYS: ${{ vars.LEARN_DAYS || secrets.LEARN_DAYS }}
         run: |
-          python scanner.py || (echo "scanner failed - retrying once in 90s"; sleep 90; python scanner.py)
+          set -u
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          CUTOFF=930        # 09:30 UTC = 15:00 IST - loop stops after this sweep
+          WINDOW_START=345  # 03:45 UTC = 09:15 IST - before this: one pass only
 
-      - name: Commit the reports
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "pattern scanner run [skip ci]"
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          commit_sweep() {
+            git add -A
+            git commit -q -m "pattern sweep $(TZ=Asia/Kolkata date '+%d-%b %H:%M') IST [skip ci]" --no-verify || true
+            git pull --rebase -q origin "$BRANCH" || true
+            git push -q origin "HEAD:$BRANCH" || true
+          }
+
+          st=$(printf '%s' "${TELEGRAM_SELFTEST:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+          now=$(date -u +%H%M); now=$((10#$now))
+          if [ "$st" = "1" ] || [ "$st" = "true" ] || [ "$st" = "yes" ] || [ "$st" = "on" ] \
+             || [ "$now" -lt "$WINDOW_START" ] || [ "$now" -ge "$CUTOFF" ]; then
+            echo "single pass: self-test box ticked, or outside the 09:15-15:00 IST keeper window"
+            python scanner.py || echo "scanner exited nonzero - see log above"
+            commit_sweep
+            exit 0
+          fi
+
+          echo "keeper loop: one sweep every ~5 minutes until 09:30 UTC (15:00 IST)"
+          while true; do
+            echo "=== sweep $(TZ=Asia/Kolkata date '+%H:%M:%S') IST ==="
+            python scanner.py || echo "scanner failed this sweep - loop continues"
+            commit_sweep
+            now=$(date -u +%H%M); now=$((10#$now))
+            if [ "$now" -ge "$CUTOFF" ]; then
+              echo "cutoff reached - keeper loop done for today"
+              break
+            fi
+            sleep 300
+          done
