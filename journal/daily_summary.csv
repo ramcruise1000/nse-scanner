@@ -30,4 +30,4 @@ Date,Trades,Tracking,Wins,Losses,Flats,Open,WinRatePct,T1HitPct,T2HitPct,AvgMaxR
 2026-12-28,1,0,0,0,0,1,0.0,,,,0.000,0.00,NO,PASSED,
 2026-12-29,2,0,2,0,0,0,100.0,50.0,0.0,0.77,+1.242,+239.70,NO,PASSED,
 2026-12-30,6,20,3,3,0,0,50.0,50.0,23.1,1.51,+1.947,+390.64,NO,PASSED,"tracking lab 20 graded (11W/9L, +17.34R)"
-2026-12-31,7,15,0,6,0,1,0.0,9.1,0.0,0.27,-6.000,-1187.42,YES,FAILED,"circuit breaker: day limit -2R / 6-loss streak; tracking lab 5 graded (0W/5L, -5.00R)"
+2026-12-31,9,16,0,7,0,2,0.0,16.7,0.0,0.36,-7.000,-1386.84,YES,FAILED,"circuit breaker: day limit -2R / 7-loss streak; tracking lab 5 graded (0W/5L, -5.00R)"
