@@ -87,13 +87,33 @@ exact bucket (n>=3) -> phase bucket (n>=5) -> logic/side (n>=6) -> global
 and the card prints the matched N-session hit rates, e.g.
 
 ```
-[NEW][TRADE 2/10] [P4|15m|SHORT][PATTERN-A] POLYCAB @ 7356.5
-     SL 7399.0 (0.58%) | qty 4 | risk Rs 170
-     T1 7314.0 (1R) | T2 7271.5 (2R) | T3 7229.0 | T4 7186.5 | T5 7144.0
+[NEW][TRADE 2/10] [P4|15m|SHORT][PATTERN-A] POLYCAB
+     ----------------------------------------------
+     Entry : 7356.50
+     SL    : 7399.00  (0.58% away, R = 42.50/sh)
+     Qty   : 1 sh  (~Rs 7,357 notional)
+     Risk  : Rs 42  (band Rs 60-70)  (capped: +1 sh would break Rs 70 or the capital cap)
+     ----------------------------------------------
+     T1 (1:1)  7314.00
+     T2 (1:2)  7271.50
+     T3 (1:3)  7229.00
+     T4 (1:4)  7186.50
+     T5 (1:5)  7144.00   (+Rs 212 on full qty)
+     ----------------------------------------------
      5-session pattern [exact match, n=6]: T1 hit 83% (5/6) | T2 50% (3/6) | avg best +2.1R
      plan: book 50% at T1, 30% at T2, trail the rest; stop is final
      setup: NR7 15m range expansion
 ```
+
+**Position sizing** (every card carries the exact trade plan):
+
+- `qty = risk budget / stop distance` - the final risk per trade lands
+  inside the **Rs 60-70 band** (target Rs 65, band +/- 5, on a
+  Rs 20,000 account). A share is added only while the added risk stays
+  within Rs 70; the notional never exceeds capital x 5 (MIS ceiling);
+  a setup whose stop costs more than Rs 70 for a single share is
+  skipped, never oversized. If a wide stop forces the risk below Rs 60,
+  the card says so honestly ("capped: +1 sh would break Rs 70 ...").
 
 **Grades** (they ROUTE signals - the goal split):
 
@@ -128,14 +148,21 @@ and the card prints the matched N-session hit rates, e.g.
 
 | Time | Phase | What happens |
 | --- | --- | --- |
-| 08:30-09:19 | (cron warmup) | exits quickly, nothing to do |
+| 09:15 | (keeper loop starts) | one GitHub runner wakes up and sweeps every ~5 min until 15:00; sweeps before 09:20 exit in ~2 s (nothing to do yet) |
 | 09:20-09:29 | PREP | gap movers >= 1.5%, NR7 / inside-day watchlist (P4 candidates) |
 | 09:30-13:29 | LIVE | first sweep builds the pattern library (~1-2 min), then P1-P4 fire on closed 15m/30m bars; new signals stop at 13:30 |
-| 13:30-15:45 | WRAP | grading only; 15:05 auto square-off + EOD learning snapshot |
+| 13:30-15:00 | WRAP | grading only, every ~5 min; each sweep is committed by the loop |
+| 15:00 | (loop stops) | keeper loop ends for the day |
+| 15:35 + 15:45 | WRAP | safety cron fires: runaways expire to the slippage log, 15:05 auto square-off + EOD learning snapshot |
+
+One runner per day, self-sweeping - the day's coverage does NOT depend
+on GitHub's scheduler firing 40 separate cron slots any more.
 
 ## Money rules (unchanged from the SOP)
 
-- Risk Rs 200 per trade (1% of Rs 20,000); stop distance in 0.3%-2.0%
+- Risk **Rs 60-70 per trade** (target Rs 65 on Rs 20,000 capital):
+  qty = 65 / stop distance, stepped into the band, never past Rs 70;
+  stop distance itself stays in the 0.3%-2.0% guard-rails
 - **Daily cap: 10 TRADE fills.** The 10th fill sends the one-time
   "STOP TRADING for the day" Telegram; after that further setups are
   still detected, fill-gated and journaled as **TRACKING self-study**
@@ -172,26 +199,69 @@ and the card prints the matched N-session hit rates, e.g.
    themselves were and are correct UTC; the usual causes are
    repo-side settings.
 
-## Scheduled runs not firing on GitHub (manual runs work)
+## Scheduled runs / the keeper loop
+
+The workflow now runs **one all-day runner per day** instead of ~40
+separate cron jobs, because GitHub's scheduler is best-effort and
+delays or skips 10-minute slots under load - holes in the schedule
+were never a bug in your code.
+
+- **09:15 IST (cron `45 3 * * 1-5`)** starts the runner. It sweeps
+  every ~5 minutes (300 s sleep + 1-3 min sweep) and **commits after
+  every sweep**, until 15:00 IST.
+- **12:25 IST (cron `55 6 * * 1-5`)** is a restart safety net: if the
+  morning runner died, this starts a fresh one; if it is alive the
+  fire simply queues and later runs one harmless WRAP sweep.
+- **15:35 + 15:45 IST (cron `5,15 10 * * 1-5`)** keep the end-of-day
+  journal close (runaway expiry, auto square-off, EOD snapshot).
+- A manual "Run workflow" outside 09:15-15:00 IST, or with the
+  self-test box ticked, does exactly one pass and exits.
+
+Still worth checking if runs never start:
 
 1. **Default branch**: the workflow file must live on the DEFAULT
    branch - schedules only fire from there.
-2. **Enable the workflow**: repo > Actions > "pattern-sweep" (was
-   "market-sweep") > if you see an "Enable workflow" banner, click it.
+2. **Enable the workflow**: repo > Actions > "pattern-sweep" > if you
+   see an "Enable workflow" banner, click it.
 3. **60-day auto-disable**: GitHub disables schedules in repos with no
    activity for 60 days. This workflow commits its reports every day,
    which counts as activity - but if you disabled it once, re-enable
    it in Actions > pattern-sweep.
 4. **Cron is ALWAYS UTC** (IST = UTC+5:30). The shipped lines
-   `*/10 3-9 * * 1-5` and `5,15 10 * * 1-5` are correct; do not
-   hand-edit them into IST times.
-5. **Delays are normal**: GitHub cron is best-effort; isolated 10-20
-   minute gaps happen. The scanner self-heals (it reads the IST
-   clock) and prints a **Sweep gap** warning when a slot was missed.
-6. **Verify**: Actions > pattern-sweep should show a run every 10
-   minutes on weekdays. If runs show but reports say "no qualifying
-   setups", that is the market - check `data: N/M symbols` in the
-   report header (>= 70% is healthy).
+   `45 3 * * 1-5`, `55 6 * * 1-5` and `5,15 10 * * 1-5` are correct;
+   do not hand-edit them into IST times.
+5. **Verify on a trading day**: Actions > pattern-sweep should show
+   ONE long-running job starting ~09:15 IST whose log fills with
+   `=== sweep HH:MM:SS IST ===` lines every ~5 minutes. If runs show
+   but reports say "no qualifying setups", that is the market - check
+   `data: N/M symbols` in the report header (>= 70% is healthy).
+6. **Private repo, minutes quota**: the keeper loop costs ~350
+   runner-minutes/day (free and unlimited on public repos). On a
+   private repo that exceeds the 2,000 free minutes/month - the yml
+   header contains a commented per-sweep schedule (offset
+   `7-59/10 3-9 * * 1-5`) you can swap in instead.
+
+## Learning-window size (LEARN_DAYS variable)
+
+The pattern library replays the last `LEARN_DAYS` trading sessions.
+Default **5**; you can widen it to 10 without touching any code:
+
+1. Repo > **Settings** > **Secrets and variables** > **Actions**.
+2. Open the **Variables** tab (NOT "Secrets" - this is not a
+   credential; variables can be read/edited later, secrets cannot).
+3. **New repository variable** > Name: `LEARN_DAYS`, Value: `10` >
+   Add variable. (If you already created it under the Secrets tab,
+   leave it there - the workflow reads `${{ vars.LEARN_DAYS ||
+   secrets.LEARN_DAYS }}`, so either place works. Secrets are just
+   masked, which makes verifying the value harder.)
+4. Nothing else to do - the workflow forwards it to the scanner. If
+   the variable is absent, invalid, or empty, the scanner
+   automatically uses **5** (values are clamped to 3-15, so `99`
+   becomes 15, `abc` becomes 5).
+5. Verify: the first LIVE sweep's Actions log prints `pattern library:
+   rebuilding from the last 10 sessions ...`, and the Telegram report
+   header says `setups replayed from the last 10 sessions (...)`.
+   The EOD snapshot then shows bucket stats over 10 sessions.
 
 ## Deployment
 
@@ -202,10 +272,15 @@ and the card prints the matched N-session hit rates, e.g.
    (keep the `.github/workflows/` path exactly).
 2. Repo > Settings > Secrets and variables > Actions > add
    `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. Actions > pattern-sweep > "Run workflow" once manually to prime it.
-4. From the next 10-minute slot the scanner runs itself; reports land
-   in `reports/`, the journal in `journal/`, the library in
-   `patterns.json` - all committed by the workflow.
+3. (Optional) Repo > Settings > Secrets and variables > Actions >
+   **Variables** tab > add `LEARN_DAYS` = `10` for the deeper
+   learning window (default 5 if you skip this).
+4. Actions > pattern-sweep > "Run workflow" once manually to prime it
+   (or tick the self-test box first to prove the Telegram wiring).
+5. From 09:15 IST on the next trading day the keeper loop runs the
+   scanner every ~5 minutes by itself; reports land in `reports/`,
+   the journal in `journal/`, the library in `patterns.json` - all
+   committed by the workflow after every sweep.
 
 ### Updating an existing Volume IV deployment (what to replace)
 
@@ -232,7 +307,7 @@ you ever want to force a fresh library mid-day, run with
 ## Testing and dry-runs
 
 ```bash
-python test_pattern_scanner.py          # offline suite, no network (73 checks)
+python test_pattern_scanner.py          # offline suite, no network (104 checks)
 
 # dry-run a past session on real data (no Telegram without secrets):
 SCANNER_FORCE_DATE=2026-12-18 SCANNER_FORCE_TIME=10:05 python scanner.py
@@ -243,19 +318,22 @@ SCANNER_TEST_LIMIT=20 python scanner.py            # first 20 symbols only
 
 | Constant | Default | Meaning |
 | --- | --- | --- |
-| `RISK_RS` | 200 | money risked per signal (1% of Rs 20k) |
+| `CAPITAL_RS` | 20000 (env/Variable) | account size in rupees; notional ceiling = capital x `MARGIN_MULT` |
+| `RISK_RS` | 65 (env/Variable) | TARGET risk per trade in rupees |
+| `RISK_BAND_RS` | 5 | final risk must land inside `RISK_RS` +/- this (Rs 60-70 at defaults) |
 | `RR_LEVELS` | (1,2,3,4,5) | the T1-T5 reward multiples |
 | `PRIMARY_R` | 2 | accuracy anchor level used in the reach check |
 | `REACH_FRAC` | 1.25 | T2 must fit inside 1.25 x ATR(14)% |
 | `MIN/MAX_STOP_PCT` | 0.3% / 2.0% | stop width bounds |
 | `CAP_TRADES_DAY` | 10 | daily TRADE budget |
-| `LEARN_DAYS` | 5 (env var, 3-15) | sessions replayed into the pattern library; set `LEARN_DAYS=10` in the workflow env for a deeper window |
+| `LEARN_DAYS` | 5 (repo Variable, 3-15) | sessions replayed into the pattern library; set repo Variable `LEARN_DAYS=10` (see its own section above); absent = automatic 5 |
 | `LADDER` | 3/5/6/1 | min samples per ladder level |
 | `GRADE_A_WR / GRADE_A_N / GRADE_B_WR` | 0.60 / 4 / 0.45 | grade thresholds |
 | `FILL_TOL_PCT` | 0.10% | fill-gate retrace tolerance |
 | `SWEEP_GAP_WARN_MIN` | 25 | sweep-gap warning threshold |
 
 Data source: Yahoo Finance via the free `yfinance` library (no API
-key). Costs ~45 cron firings per day, well inside the free Actions
-minutes for private repos (each run takes 1-4 minutes; a cached sweep
-is ~50 seconds).
+key). The keeper loop costs ~350 runner-minutes per trading day -
+free and unlimited on public repos; on a private repo check the
+minutes quota (see 'Scheduled runs' above for the low-cost
+per-sweep alternative).

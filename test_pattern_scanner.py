@@ -240,12 +240,34 @@ check("T1c 30m OHLC aggregation",
 r = sc.risk_math(1011.0, 1000.0, "LONG", 0.02)
 check("T2a levels T1..T5", r and [r[f"t{k}"] for k in (1, 2, 3, 4, 5)] ==
       [1022.0, 1033.0, 1044.0, 1055.0, 1066.0], str(r))
-check("T2b qty from risk budget", r["qty"] == int(200 // 11))
+check("T2b qty sized into the Rs 60-70 risk band (d=11 -> 6 sh)",
+      r["qty"] == 6, str(r))
+check("T2b2 final risk lands inside the band",
+      60 <= r["risk_rs"] <= 70, str(r["risk_rs"]))
 check("T2c stop too tight -> None", sc.risk_math(1000, 999, "LONG", 0.02) is None)
 check("T2d stop too wide -> None", sc.risk_math(1000, 970, "LONG", 0.02) is None)
 check("T2e T2 must fit the day (ATR floor)",
       sc.risk_math(1011, 1000, "LONG", 0.005) is None)
 check("T2f T2 fits a 2% ATR day", r is not None)
+r2 = sc.risk_math(4000.0, 3930.0, "LONG", 0.05)
+check("T2g wide stop on a pricey stock -> 1 share at Rs 70",
+      r2 and r2["qty"] == 1 and r2["risk_rs"] == 70, str(r2))
+check("T2h stop costing > Rs 70 per single share -> skipped",
+      sc.risk_math(4000.0, 3929.0, "LONG", 0.05) is None)
+r3 = sc.risk_math(10000.0, 9950.0, "LONG", 0.05)
+check("T2i below-band risk allowed when +1 share would bust Rs 70",
+      r3 and r3["qty"] == 1 and r3["risk_rs"] == 50, str(r3))
+r4 = sc.card({"strategy": "P1", "tf": "15m", "grade": "PATTERN-A",
+              "symbol": "TEST", "mode": "TRADE", "budget": "1/10",
+              "entry": 132.55, "stop": 131.5, "stop_pct": 0.79,
+              "qty": 61, "risk_rs": 64, "t1": 133.6, "t2": 134.65,
+              "t3": 135.7, "t4": 136.75, "t5": 137.8, "reward_rs": 320,
+              "pat_line_txt": "pat", "why": "test setup"}, True)
+check("T2j card shows Entry/SL/Qty/Risk labels",
+      "Entry : 132.55" in r4 and "SL    : 131.50" in r4
+      and "Qty   : 61 sh" in r4 and "Risk  : Rs 64" in r4, r4)
+check("T2k card shows all five targets labeled 1:1..1:5",
+      all(f"T{k} (1:{k})" in r4 for k in (1, 2, 3, 4, 5)), r4)
 
 # ------------------------------------------------------------------
 # T3: P1 detector on the synthetic ORB winner
@@ -375,8 +397,9 @@ check("T9b library cached for today",
       lib_disk["built_for"] == "2026-12-18" and lib_disk["n_setups"] == 15)
 check("T9c signal card provided as TRADE 1/10",
       "[NEW][TRADE 1/10]" in rep, rep[:400])
-check("T9d card shows all five levels",
-      "T1 1022.0" in rep and "T2 1033.0" in rep and "T5 1066.0" in rep)
+check("T9d card shows all five labeled targets",
+      "T1 (1:1)  1022.00" in rep and "T2 (1:2)  1033.00" in rep
+      and "T5 (1:5)  1066.00" in rep)
 check("T9e card shows the N-session pattern stats line",
       "5-session pattern [exact match" in rep)
 check("T9f card shows grade A and the booking plan",

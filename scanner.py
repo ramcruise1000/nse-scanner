@@ -20,6 +20,15 @@ The journal separately records T1-hit / T2-hit flags and the best R
 reached (MaxR) for every row, so the accuracy of each level is measured
 every day.
 
+Position sizing (rupee-budgeted, band-controlled):
+  qty = risk budget / stop distance, so the FINAL risk per trade lands
+  inside RISK_RS +/- RISK_BAND_RS rupees (Rs 60-70 by default at
+  CAPITAL_RS 20000; RISK_RS/RISK_BAND_RS/CAPITAL_RS are env-overridable,
+  RISK_RS target 65). A share is added only while the added risk stays
+  within the band top, the notional never exceeds CAPITAL_RS x MARGIN
+  (5x MIS ceiling), and a setup whose stop costs more than the band top
+  per single share is skipped, never oversized.
+
 Setup logics (all on CLOSED bars - a bar counts only after it ends):
   P1  15m Opening-Range Breakout (09:15-09:45 range), 09:45-11:00
   P2  30m VWAP pullback continuation on a trend day, 10:45-13:00
@@ -75,8 +84,10 @@ Failure visibility (why the old workflow went silent unnoticed):
   * patterns.json missing/stale -> library rebuilds inline (signals
     fire with BASE grade meanwhile, never zero signals)
 
-This script runs inside GitHub Actions every 10 minutes 08:30-15:45 IST
-(Mon-Fri) and reads the IST clock itself:
+This script runs inside GitHub Actions as a keeper loop: ONE runner per
+trading day sweeps every ~5 minutes from 09:15 IST until 15:00 IST, plus
+15:35/15:45 IST square-off sweeps (Mon-Fri). It reads the IST clock
+itself:
 
   09:20 - 09:29 PREP   -> pre-market watchlist (gaps, NR7/inside names)
   09:30 - 13:29 LIVE   -> pattern scan; new signals stop at 13:30
@@ -111,8 +122,21 @@ from universe import FNO_STOCKS
 # ------------------------------------------------------------------
 # Trading parameters - the numbers the SOP is built around.
 # ------------------------------------------------------------------
-CAPITAL_RS    = 20000   # account size (rupees)
-RISK_RS       = 200     # money risked per trade (1% of capital)
+
+def _env_int(name, default, lo, hi):
+    """Integer knob from the environment; invalid/absent -> default.
+    Same contract as learn_days_from_env(): never raises."""
+    raw = os.environ.get(name, "")
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
+
+
+CAPITAL_RS    = _env_int("CAPITAL_RS", 20000, 5000, 10000000)  # account size (rupees)
+RISK_RS       = _env_int("RISK_RS", 65, 10, 500)  # TARGET risk per trade (rupees)
+RISK_BAND_RS  = 5       # final risk must land in RISK_RS +/- this (Rs 60-70)
 RR_LEVELS     = (1, 2, 3, 4, 5)   # T1..T5 reward multiples on the card
 PRIMARY_R     = 2       # accuracy anchor: T2 must fit a normal day
 MIN_STOP_PCT  = 0.003   # stop must be >= 0.3% away (cost floor)
@@ -538,7 +562,10 @@ def session_ctx(daily, upto_date):
 
 def risk_math(entry, stop, side, apct):
     """Turn an entry/stop idea into a sized 5-level signal, or None if
-    it breaks any guard-rail. Returns entry/stop/qty + t1..t5."""
+    it breaks any guard-rail. Returns entry/stop/qty + t1..t5.
+    Sizing: qty targets RISK_RS rupees of risk; the band step-up adds a
+    share only while the risk stays <= RISK_RS + RISK_BAND_RS, so the
+    final risk lands inside the Rs 60-70 band (at defaults)."""
     if entry <= 0:
         return None
     d = abs(entry - stop)
@@ -547,10 +574,12 @@ def risk_math(entry, stop, side, apct):
         return None                       # too tight (costs) or too wide
     if apct and PRIMARY_R * d > REACH_FRAC * apct * entry + 1e-9:
         return None                       # T2 does not fit a normal day
-    qty = int(RISK_RS // d)
-    qty = min(qty, int((CAPITAL_RS * MARGIN_MULT) // entry))
+    qty = int(RISK_RS // d)               # floor(risk budget / stop dist)
+    if qty * d < RISK_RS - RISK_BAND_RS and (qty + 1) * d <= RISK_RS + RISK_BAND_RS:
+        qty += 1                           # step up INTO the band, never past it
+    qty = min(qty, int((CAPITAL_RS * MARGIN_MULT) // entry))  # notional ceiling
     if qty < 1:
-        return None
+        return None                        # 1 share would cost > band top -> skip
     sign = 1.0 if side == "LONG" else -1.0
     r = {"entry": round(entry, 2), "stop": round(stop, 2),
          "qty": qty, "risk_rs": round(qty * d),
@@ -1787,6 +1816,9 @@ GRADE_RANK = {"PATTERN-A": 0, "PATTERN-B": 1, "PATTERN-C": 2, "BASE": 3}
 
 
 def card(s, new):
+    """The Telegram signal card - one labeled block per trade with the
+    exact trade plan: entry, stop, sized quantity, rupee risk inside the
+    band, and the five targets T1..T5, each on its own line."""
     if s.get("mode") == "TRACKING":
         tag = "[NEW][TRACKING] " if new else "[TRACKING] "
     elif new:
@@ -1797,12 +1829,30 @@ def card(s, new):
     if s.get("mode") == "TRACKING" and s.get("mode_why"):
         tail = f" | tracking: {s['mode_why']}"
     side = "LONG" if s["t5"] > s["entry"] else "SHORT"
-    head = (f"{tag}[{s['strategy']}|{s['tf']}|{side}][{s.get('grade', 'BASE')}] "
-           f"{s['symbol']} @ {s['entry']}\n"
-           f"     SL {s['stop']} ({s['stop_pct']}%) | qty {s['qty']} | "
-           f"risk Rs {s['risk_rs']}\n"
-           f"     T1 {s['t1']} (1R) | T2 {s['t2']} (2R) | T3 {s['t3']} | "
-           f"T4 {s['t4']} | T5 {s['t5']}\n")
+    d = abs(s["entry"] - s["stop"])
+    notional = s["qty"] * s["entry"]
+    reward = s.get("reward_rs", round(s["qty"] * abs(s["t5"] - s["entry"])))
+    risk_note = ""
+    if s["risk_rs"] < RISK_RS - RISK_BAND_RS:
+        risk_note = (f"  (capped: +1 sh would break Rs "
+                     f"{RISK_RS + RISK_BAND_RS} or the capital cap)")
+    bar = "-" * 46
+    head = (f"{tag}[{s['strategy']}|{s['tf']}|{side}]"
+            f"[{s.get('grade', 'BASE')}] {s['symbol']}\n"
+            f"     {bar}\n"
+            f"     Entry : {s['entry']:.2f}\n"
+            f"     SL    : {s['stop']:.2f}  ({s['stop_pct']}% away,"
+            f" R = {d:.2f}/sh)\n"
+            f"     Qty   : {s['qty']} sh  (~Rs {notional:,.0f} notional)\n"
+            f"     Risk  : Rs {s['risk_rs']}  (band Rs "
+            f"{RISK_RS - RISK_BAND_RS}-{RISK_RS + RISK_BAND_RS}){risk_note}\n"
+            f"     {bar}\n"
+            f"     T1 (1:1)  {s['t1']:.2f}\n"
+            f"     T2 (1:2)  {s['t2']:.2f}\n"
+            f"     T3 (1:3)  {s['t3']:.2f}\n"
+            f"     T4 (1:4)  {s['t4']:.2f}\n"
+            f"     T5 (1:5)  {s['t5']:.2f}   (+Rs {reward} on full qty)\n"
+            f"     {bar}\n")
     pl = s.get("pat_line_txt")
     if pl:
         head += f"     {pl}\n"
