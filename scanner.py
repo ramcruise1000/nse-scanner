@@ -85,15 +85,31 @@ Failure visibility (why the old workflow went silent unnoticed):
     fire with BASE grade meanwhile, never zero signals)
 
 This script runs inside GitHub Actions as a keeper loop: ONE runner per
-trading day sweeps every ~5 minutes from 09:15 IST until 15:00 IST, plus
-15:35/15:45 IST square-off sweeps (Mon-Fri). It reads the IST clock
-itself:
+trading day sweeps every ~5 minutes from 09:15 IST until 15:00 IST and
+ALWAYS ends with one guaranteed 15:06 IST square-off sweep, plus
+15:35/15:45 IST and 18:05 IST journal-close safety sweeps (Mon-Fri).
+It reads the IST clock itself:
 
   09:20 - 09:29 PREP   -> pre-market watchlist (gaps, NR7/inside names)
   09:30 - 13:29 LIVE   -> pattern scan; new signals stop at 13:30
   13:30 - 15:45 WRAP   -> grading only; 15:05 auto square-off + EOD
                           learning snapshot
-  weekends / holidays -> exits (no fresh market data)
+  ANY other hour  RECON -> day-end journal reconciliation (evenings,
+                          early mornings, weekends, manual dispatches):
+                          OPEN rows are graded on their OWN session's
+                          bars and force-closed, stranded fill-gate
+                          signals are salvaged/expired, daily summaries
+                          refreshed. Nothing open -> exits in ~1 s
+                          without any network call, so idle RECON
+                          passes stay free.
+  holidays        -> session phases exit (no fresh market data);
+                     RECON still heals the journal at any hour
+
+RECON exists because GitHub's scheduler can skip the 15:35/15:45 close
+slots entirely, and a manual dispatch after 15:45 used to answer
+"Nothing to do right now" - leaving OPEN rows stranded in the journal
+for days (the "it is 5.57pm and the journal is not updated" failure).
+Now every off-hours run heals the book instead.
 
 Data source: Yahoo Finance via the free `yfinance` library (no API key).
 Test hooks (environment variables):
@@ -201,9 +217,16 @@ def now_ist():
 
 
 def phase_of(now):
-    """Map the IST clock to a scanner phase (None = exit immediately)."""
-    if now.weekday() >= 5:                      # Saturday / Sunday
-        return None
+    """Map the IST clock to a scanner phase.
+
+    PREP/LIVE/WRAP cover the market session BY THE CLOCK; every hour
+    outside them is RECON - the day-end journal reconciliation: OPEN
+    rows are graded on their own session's bars and force-closed,
+    stranded fill-gate signals are salvaged or expired, daily summaries
+    refreshed. With nothing open RECON exits in ~1 s without touching
+    the network (see reconcile_journal). main() additionally routes
+    weekend runs to RECON, so a manual Saturday dispatch heals the book
+    instead of fetching a dead market."""
     t = now.time()
     if dt.time(9, 20) <= t < dt.time(9, 30):
         return "PREP"
@@ -211,7 +234,7 @@ def phase_of(now):
         return "LIVE"
     if dt.time(13, 30) <= t <= dt.time(15, 45):  # cron-delay safety window
         return "WRAP"
-    return None
+    return "RECON"
 
 
 def sweep_delay_note(prev_hhmm, now):
@@ -1539,6 +1562,35 @@ def upsert_daily_summary(ds_rows, tj_rows, day):
     ds_rows.sort(key=lambda r: r.get("Date", ""))
 
 
+def refresh_summaries(ds_rows, tj_rows, day, before_status,
+                      include_day=True):
+    """Upsert daily_summary.csv for `day` AND for every date whose rows
+    changed status since `before_status` was captured - a stale OPEN
+    row graded on its own earlier session must refresh THAT date's
+    summary row, which otherwise kept showing 'Open: N' forever - then
+    heal any journaled date whose summary row went missing (a day
+    whose sweeps were all skipped leaves no summary at all).
+    include_day=False (RECON on a non-trading day) skips the empty
+    'no qualifying setups' row for a day the market never ran."""
+    dates = {str(day)} if include_day else set()
+    for i, r in enumerate(tj_rows):
+        if i < len(before_status) and before_status[i] != r.get("Status"):
+            dates.add(r.get("Date") or "")
+    dates.discard("")
+    for d in sorted(dates):
+        try:
+            upsert_daily_summary(ds_rows, tj_rows, dt.date.fromisoformat(d))
+        except ValueError:
+            pass
+    have = {r.get("Date") for r in ds_rows}
+    missing = {r.get("Date") for r in tj_rows if r.get("Date")} - have
+    for d in sorted(missing):
+        try:
+            upsert_daily_summary(ds_rows, tj_rows, dt.date.fromisoformat(d))
+        except ValueError:
+            pass
+
+
 def journal_status(rows, day, tripped, bnote, pending_n=0, slip_n=0):
     """Short journal block appended to every live-scan report."""
     todays = [r for r in rows if r.get("Date") == str(day)]
@@ -1612,6 +1664,20 @@ def load_state(day):
     except (OSError, ValueError):
         pass
     return {"date": str(day), "fired": {}}
+
+
+def load_state_raw():
+    """state.json exactly as stored, WITHOUT the day reset. RECON uses
+    it to salvage fill-gate signals stranded from any session - the
+    normal load_state would silently wipe them at the day change."""
+    try:
+        with open(STATE_FILE) as f:
+            st = json.load(f)
+        if isinstance(st, dict):
+            return st
+    except (OSError, ValueError):
+        pass
+    return {"date": "", "fired": {}}
 
 
 def save_state(st):
@@ -1699,6 +1765,165 @@ def slip_to_row(p, day, now):
             "Mode": sig.get("mode", "TRADE"),
             "Notes": sig.get("why", "") +
                      (f" | {sig['regime']}" if sig.get("regime") else "")}
+
+
+# ------------------------------------------------------------------
+# RECON - the day-end journal reconciliation.
+#
+# Runs at ANY hour outside 09:20-15:45 IST (evenings, early mornings,
+# weekends, manual dispatches). Without it, a day whose close sweeps
+# GitHub skipped left OPEN rows stranded for days, and a manual
+# dispatch after hours answered "Nothing to do right now" - the
+# "it is 5.57pm and the journal is not updated" failure. RECON makes
+# every off-hours run heal the book:
+#   1. cheap pre-check: no OPEN rows and no stranded fill-gate
+#      signals -> exit in ~1 s, no network, no Telegram;
+#   2. salvage state.json pendings from ANY session: entries that DID
+#      retrace become journal rows (deduped), never-retraced entries
+#      go to the slippage log - instead of being silently dropped by
+#      the next day's state reset;
+#   3. grade every OPEN row on its OWN session's completed 15m bars
+#      (stale rows included), then force-close whatever is still open
+#      at the last traded price (ExitReason=EOD_SQUAREOFF);
+#   4. refresh daily_summary.csv for today, every touched date and
+#      every date that lost its summary row;
+#   5. ONE Telegram recap when rows actually closed.
+# Idempotent: the next pass finds nothing open and exits in ~1 s.
+# ------------------------------------------------------------------
+
+def reconcile_journal(day, now):
+    """RECON phase body. Returns the number of journal rows closed."""
+    tj_rows = normalize_modes(read_csv_rows(TJ_FILE))
+    backfill_remarks(tj_rows)
+    ds_rows = read_csv_rows(DS_FILE)
+    slip_rows = normalize_modes(read_csv_rows(SLIP_FILE))
+    state = load_state_raw()
+    pend = state.get("pending") or []
+    pend_n = len(pend)
+    open_rows = [r for r in tj_rows if r.get("Status") == "OPEN"]
+    if not open_rows and not pend:
+        print(f"RECON {now:%Y-%m-%d %H:%M} IST: nothing open, nothing "
+              "pending - journal already clean. Exiting (~1 s, no fetch).")
+        return 0
+    before = [r.get("Status") for r in tj_rows]
+    print(f"RECON {now:%Y-%m-%d %H:%M} IST: healing {len(open_rows)} "
+          f"OPEN row(s) + {pend_n} stranded fill-gate signal(s)")
+
+    # ---- 2. salvage stranded fill-gate signals (any session) ----
+    known_fills = {(r.get("Date"), r.get("Symbol"), r.get("Direction"),
+                    r.get("SignalTime")) for r in tj_rows}
+    salvaged = expired = 0
+    for p in pend:
+        sig = p.get("sig") or {}
+        if not sig:
+            continue
+        try:
+            pday = dt.date.fromisoformat(str(p.get("date")))
+        except (TypeError, ValueError):
+            pday = day
+        side = "LONG" if sig.get("t5", 0) > sig.get("entry", 0) else "SHORT"
+        if p.get("fill_time"):
+            key = (str(pday), sig.get("symbol"), side, p.get("fill_time"))
+            if key not in known_fills:      # crash before the journal write
+                tid = unique_trade_id(tj_rows, pday,
+                                      sig.get("symbol", ""), side)
+                tj_rows.append(fill_to_row(p, pday, now, tid))
+                salvaged += 1
+        else:
+            slip_rows.append(slip_to_row(dict(p, expired=f"{now:%H:%M}"),
+                                         pday, now))
+            expired += 1
+    if salvaged or expired:
+        save_state({"date": str(day), "fired": {}})
+        print(f"RECON: salvaged {salvaged} retrace-confirmed fill(s) into "
+              f"the journal, expired {expired} never-retraced signal(s) "
+              "to the slippage log")
+
+    # ---- 3. grade + force-close (bypasses the holiday guard: rows are
+    #         graded on their OWN dates, not on today's market) ----
+    uni = [s + ".NS" for s in FNO_STOCKS]
+    limit = int(os.environ.get("SCANNER_TEST_LIMIT", "0") or 0)
+    if limit:
+        uni = uni[:limit]
+    intra = fetch(uni, "1mo", "15m")
+    daily = fetch(uni, "3mo", "1d")
+    if not intra and not daily:
+        msg = (f"SCANNER DATA FAILURE ({now:%d-%b-%Y %H:%M} IST, RECON): "
+               "no stock data returned - OPEN journal rows left untouched; "
+               "they will be retried on the next sweep.")
+        print(msg)
+        send_telegram(msg)
+        sys.exit(1)
+    bars = {}
+    for s in intra:
+        b = completed_bars(intra[s], day, now, minutes=15)
+        if len(b) >= 3 and float(b["Volume"].sum()) > 0:
+            bars[s] = b
+    graded, stale = monitor_journal(tj_rows, bars, daily, day, now,
+                                    intra=intra)
+    auto_closed = force_close_eod(tj_rows, bars, daily, day, now)
+    closed_n = graded + stale + auto_closed
+    if closed_n:
+        print(f"RECON: closed {closed_n} row(s) (graded on bars "
+              f"{graded}, stranded-from-earlier-sessions {stale}, "
+              f"square-off {auto_closed})")
+
+    # ---- 4. persist + refresh every touched day's summary ----
+    refresh_summaries(ds_rows, tj_rows, day, before,
+                      include_day=any(r.get("Date") == str(day)
+                                      for r in tj_rows))
+    write_csv_rows(TJ_FILE, TJ_COLS, tj_rows)
+    write_csv_rows(DS_FILE, DS_COLS, ds_rows)
+    write_csv_rows(SLIP_FILE, SLIP_COLS, slip_rows)
+
+    # ---- 5. report + ONE Telegram recap ----
+    lines = [f"# NSE F&O Pattern Scanner - EOD RECONCILIATION - "
+             f"{day:%d %b %Y} {now:%H:%M} IST", ""]
+    lines.append(f"Found {len(open_rows)} OPEN row(s) + {pend_n} stranded "
+                 "fill-gate signal(s) when this pass started.")
+    if salvaged:
+        lines.append(f"Fill gate: {salvaged} signal(s) that DID retrace "
+                     f"were salvaged into the journal; {expired} never "
+                     "retraced and expired to journal/slippage_log.csv.")
+    elif expired:
+        lines.append(f"Fill gate: {expired} never-retraced signal(s) "
+                     "expired to journal/slippage_log.csv (market closed).")
+    lines.append("")
+    if closed_n:
+        lines.append(f"Closed {closed_n} row(s): {graded} graded on bars, "
+                     f"{stale} stranded from earlier sessions, "
+                     f"{auto_closed} square-off at the last traded price.")
+        lines.append("")
+        for i, r in enumerate(tj_rows):
+            if i < len(before) and before[i] == r.get("Status"):
+                continue
+            if r.get("Status") == "CLOSED":
+                lines.append(
+                    f"  {r.get('TradeID', '?')} [{r.get('Mode', 'TRADE')}] "
+                    f"{r.get('Date', '')} {r.get('Symbol', '')} "
+                    f"{r.get('Direction', '')}: entry {r.get('Entry')} -> "
+                    f"exit {r.get('ExitPrice')} | {r.get('Result')} "
+                    f"{r.get('PnL_R')}R ({r.get('ExitReason')}) @ "
+                    f"{r.get('ExitTime')} | best {r.get('MaxR', '?')}R, "
+                    f"T1 {r.get('T1Hit', '?')} T2 {r.get('T2Hit', '?')}")
+            else:
+                lines.append(
+                    f"  {r.get('TradeID', '?')} [{r.get('Mode', 'TRADE')}] "
+                    f"{r.get('Date', '')} {r.get('Symbol', '')}: journaled "
+                    f"(salvaged fill) entry {r.get('Entry')}")
+    else:
+        lines.append("No row needed closing this pass - journal and daily "
+                     "summaries refreshed anyway.")
+    lines += ["", "Every OPEN row is now closed; daily summaries are "
+                  "refreshed. The next session continues normally."]
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    write_report(os.path.join(REPORTS_DIR, f"recon_{day:%Y-%m-%d}.md"),
+                 lines)
+    print("\n".join(lines))
+    print(f"\nRecon report written: {REPORTS_DIR}/recon_{day:%Y-%m-%d}.md")
+    if closed_n or salvaged or expired:
+        send_telegram("\n".join(lines))
+    return closed_n
 
 
 def trades_taken_today(rows, day):
@@ -1885,7 +2110,16 @@ def main():
     now = now_ist()
     ph = phase_of(now)
     print(f"pattern scanner at {now:%Y-%m-%d %H:%M} IST -> phase {ph}")
-    if ph is None:
+    if ph == "RECON" or now.weekday() >= 5:
+        # Off-hours run (evening, early morning, weekend, manual
+        # dispatch): heal the journal instead of the old "Nothing to
+        # do right now" exit that stranded OPEN rows. Weekend routing
+        # matters because cron never fires Sat/Sun - a manual dispatch
+        # is the only way a missed Friday close gets healed, and the
+        # cheap pre-check keeps a clean-book dispatch at ~1 s.
+        reconcile_journal(now.date(), now)
+        return
+    if ph is None:                      # defensive; phase_of never returns None
         print("Nothing to do right now. Exiting.")
         return
 
@@ -1910,8 +2144,17 @@ def main():
         if sample is not None and not os.environ.get("SCANNER_FORCE_DATE"):
             last = max(t.date() for t in sample.index)
             if last != day:
-                print(f"No market data for today ({day}); last data {last}. "
-                      "Holiday or closed market - exiting.")
+                open_n = sum(1 for r in read_csv_rows(TJ_FILE)
+                             if r.get("Status") == "OPEN")
+                if open_n:
+                    print(f"No market data for today ({day}); last data "
+                          f"{last}. Holiday or closed market - but "
+                          f"{open_n} journal row(s) are still OPEN: "
+                          "reconciling them on their own sessions now.")
+                    reconcile_journal(day, now)
+                    return
+                print(f"No market data for today ({day}); last data "
+                      f"{last}. Holiday or closed market - exiting.")
                 return
     if not intra:
         # The old workflow failed silently here. Make it LOUD: alert the
@@ -1949,6 +2192,7 @@ def main():
     # ---- journal, slippage log, fill gate, circuit breaker ----
     tj_rows = normalize_modes(read_csv_rows(TJ_FILE))
     backfill_remarks(tj_rows)
+    tj_status_before = [r.get("Status") for r in tj_rows]
     ds_rows = read_csv_rows(DS_FILE)
     slip_rows = normalize_modes(read_csv_rows(SLIP_FILE))
     state = load_state(day)
@@ -2295,7 +2539,7 @@ def main():
     if cap_line:
         lines += ["", cap_line]
 
-    upsert_daily_summary(ds_rows, tj_rows, day)
+    refresh_summaries(ds_rows, tj_rows, day, tj_status_before)
     write_csv_rows(TJ_FILE, TJ_COLS, tj_rows)
     write_csv_rows(DS_FILE, DS_COLS, ds_rows)
     write_csv_rows(SLIP_FILE, SLIP_COLS, slip_rows)
