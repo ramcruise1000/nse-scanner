@@ -88,6 +88,13 @@ jobs:
           # fallback below picks it up too. Absent or invalid value =
           # the scanner's built-in default of 5 sessions.
           LEARN_DAYS: ${{ vars.LEARN_DAYS || secrets.LEARN_DAYS }}
+          # Optional position-sizing knobs (same Variable-first, Secret-
+          # fallback pattern). Absent = built-in defaults: CAPITAL_RS
+          # 20000, RISK_RS 65 -> risk per trade lands in the Rs 60-70
+          # band. Set e.g. RISK_RS=200 to restore the old 1%-of-capital
+          # risk.
+          CAPITAL_RS: ${{ vars.CAPITAL_RS || secrets.CAPITAL_RS }}
+          RISK_RS: ${{ vars.RISK_RS || secrets.RISK_RS }}
         run: |
           set -u
           BRANCH="${GITHUB_REF_NAME:-main}"
